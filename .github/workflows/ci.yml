@@ -1,0 +1,91 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+      - "feat/**"
+      - "feature/**"
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reshade-vibepollo-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux-tests-and-mingw:
+    name: Linux tests & MinGW .addon64
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Configure & build protocol tests
+        run: |
+          cmake -B build
+          cmake --build build -j
+
+      - name: Run protocol tests & CLI check
+        run: |
+          ctest --test-dir build --output-on-failure -V
+          python3 -m py_compile tools/stereo3d_bridge_cli.py
+          python3 tools/stereo3d_bridge_cli.py --help
+
+      - name: Install MinGW-w64 cross-compiler
+        run: sudo apt-get update && sudo apt-get install -y ninja-build g++-mingw-w64-x86-64
+
+      - name: Cross-compile vibepollo_stereo3d.addon64 (MinGW)
+        run: |
+          CXX_BIN="$(command -v x86_64-w64-mingw32-g++-posix || command -v x86_64-w64-mingw32-g++)"
+          cmake -B build-win64 -G Ninja \
+            -DCMAKE_SYSTEM_NAME=Windows \
+            -DCMAKE_CXX_COMPILER="${CXX_BIN}" \
+            -DRESHADE_VIBEPOLLO_BUILD_TESTS=OFF \
+            -DRESHADE_VIBEPOLLO_BUILD_ADDON=ON
+          cmake --build build-win64
+          test -s build-win64/vibepollo_stereo3d.addon64
+          file build-win64/vibepollo_stereo3d.addon64
+
+      - name: Upload MinGW addon artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibepollo_stereo3d-mingw64
+          path: build-win64/vibepollo_stereo3d.addon64
+          if-no-files-found: error
+
+  windows-msvc:
+    name: Windows (MSVC .addon64 & .addon32)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build & test 64-bit addon
+        run: |
+          cmake -B build-win64 -A x64 `
+            -DRESHADE_VIBEPOLLO_BUILD_ADDON=ON `
+            -DRESHADE_VIBEPOLLO_BUILD_TESTS=ON
+          cmake --build build-win64 --config Release -j
+          ctest --test-dir build-win64 -C Release --output-on-failure -V
+
+      - name: Build 32-bit addon
+        run: |
+          cmake -B build-win32 -A Win32 `
+            -DRESHADE_VIBEPOLLO_BUILD_ADDON=ON `
+            -DRESHADE_VIBEPOLLO_BUILD_TESTS=OFF
+          cmake --build build-win32 --config Release -j
+
+      - name: Upload MSVC addon artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: vibepollo_stereo3d-msvc
+          path: |
+            build-win64/Release/vibepollo_stereo3d.addon64
+            build-win32/Release/vibepollo_stereo3d.addon32
+          if-no-files-found: error

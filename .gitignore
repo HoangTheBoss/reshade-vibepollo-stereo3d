@@ -1,0 +1,7 @@
+build/
+build-win64/
+build-win32/
+*.addon64
+*.addon32
+__pycache__/
+*.pyc
